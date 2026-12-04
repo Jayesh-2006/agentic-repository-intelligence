@@ -10,6 +10,8 @@ dependencies = [
     "huggingface-hub==0.30.2",
     "pathspec==0.12.1",
     "portalocker==3.2.0",
+    "pydantic-ai-slim[google]==2.78.0",
+    "python-dotenv==1.2.4",
     "qdrant-client==1.17.1",
     "rich==14.3.3",
     "sentence-transformers==3.4.1",
@@ -21,11 +23,6 @@ dependencies = [
 
 [project.scripts]
 ari = "ari.cli:app"
-
-[project.optional-dependencies]
-generation = [
-    "pydantic-ai-slim[google]==2.78.0",
-]
 
 [dependency-groups]
 dev = ["pytest==8.4.2"]

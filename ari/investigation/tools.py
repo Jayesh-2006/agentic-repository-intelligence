@@ -41,6 +41,10 @@ class RepositoryTools:
         self.exact_projection: tuple[Path, int] | None = None
         self.generation_seconds = 0.0
         self.response_model: str | None = None
+        self.input_token_limit: int | None = None
+        self.previous_input_size = (0, 0)
+        self.synthesizing = False
+        self.tool_limit_reached = False
 
     @cached_property
     def sources(self) -> RepositorySources:

@@ -22,7 +22,7 @@ pytest.importorskip("pydantic_ai", reason="install the optional generation extra
 
 import tiktoken
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 
@@ -111,6 +111,11 @@ def tool_returns(messages, name):
     return [part.content
             for message in messages for part in message.parts
             if isinstance(part, ToolReturnPart) and part.tool_name == name and part.outcome == "success"]
+
+
+def prompt_evidence(messages):
+    prompt = next(part for message in messages for part in message.parts if isinstance(part, UserPromptPart))
+    return json.loads(prompt.content)["evidence"]
 
 
 def answer(*ids, status="answered", limitations=()):
@@ -289,21 +294,26 @@ def test_tool_limit_rejects_oversized_batch(monkeypatch, indexed_repo):
     def read_batch(messages, info):
         return [
             ToolCallPart("read_source", {"path": "src/example.py", "start_line": line, "end_line": line})
-            for line in (1, 2, 3, 1)
+            for line in range(1, 10)
         ]
 
-    calls = install_model(monkeypatch, read_batch)
+    def synthesize(messages, info):
+        assert not info.function_tools
+        return answer(prompt_evidence(messages)[0]["id"], status="partial", limitations=["More source needed."])
+
+    calls = install_model(monkeypatch, read_batch, synthesize)
     result = ari.ask(repo.id, "Keep reading.")
-    assert len(calls) == 1 and not result.tools
-    assert result.answer.status == "insufficient_evidence" and result.termination_reason == "usage_limit"
+    assert len(calls) == 2 and not result.tools
+    assert result.answer.status == "partial" and result.termination_reason == "tool_limit"
 
 
-def test_three_follow_ups_leave_room_for_answer_and_correction(monkeypatch, indexed_repo):
+def test_eight_follow_ups_leave_room_for_answer_and_correction(monkeypatch, indexed_repo):
     ari, repo, _ = indexed_repo
 
     def read(messages, info):
         assert info.function_tools
-        return [ToolCallPart("read_source", {"path": "src/example.py", "start_line": 2, "end_line": 3})]
+        line = 2 + len(tool_returns(messages, "read_source"))
+        return [ToolCallPart("read_source", {"path": "src/big.py", "start_line": line, "end_line": line})]
 
     def invalid_citation(messages, info):
         assert not info.function_tools
@@ -311,13 +321,93 @@ def test_three_follow_ups_leave_room_for_answer_and_correction(monkeypatch, inde
 
     def correct(messages, info):
         assert not info.function_tools
-        [last] = tool_returns(messages, "read_source")[-1]["evidence"]
+        last = prompt_evidence(messages)[-1]
         return answer(last["id"])
 
-    install_model(monkeypatch, read, read, read, invalid_citation, correct)
-    result = ari.ask(repo.id, "Read three ranges then answer.")
-    assert result.usage.requests == 5 and len(result.tools) == 3
+    install_model(monkeypatch, *([read] * 8), invalid_citation, correct)
+    result = ari.ask(repo.id, "Read eight ranges then answer.")
+    assert result.usage.requests == 10 and len(result.tools) == 8
+    assert result.termination_reason == "tool_limit"
     assert result.answer.claims[0].evidence_ids == list(result.tools[-1].evidence_ids)
+
+
+@pytest.mark.parametrize("limit", [None, "12000"])
+def test_input_budget_default_and_reserved_synthesis(monkeypatch, indexed_repo, limit):
+    ari, repo, _ = indexed_repo
+    if limit is None:
+        monkeypatch.delenv("ARI_INPUT_TOKEN_LIMIT", raising=False)
+    else:
+        monkeypatch.setenv("ARI_INPUT_TOKEN_LIMIT", limit)
+    turns = 0
+
+    def respond(messages, info):
+        nonlocal turns
+        turns += 1
+        if limit is None and turns == 5:
+            assert info.function_tools
+            [item] = tool_returns(messages, "read_source")[-1]["evidence"]
+            parts, input_tokens = answer(item["id"]), 7330
+        elif turns == 1 or limit is None:
+            assert info.function_tools
+            parts = [ToolCallPart("read_source", {"path": "src/big.py", "start_line": turns, "end_line": turns})]
+            input_tokens = 7200
+        else:
+            assert not info.function_tools and not tool_returns(messages, "read_source")
+            parts = answer(prompt_evidence(messages)[0]["id"], status="partial", limitations=["More source needed."])
+            input_tokens = 500
+        return ModelResponse(parts=parts, usage=RequestUsage(input_tokens=input_tokens, output_tokens=40))
+
+    monkeypatch.setattr(generation, "_gemini_model", lambda name: FunctionModel(respond))
+    result = ari.ask(repo.id, "How does the worker finish?")
+    assert result.answer.claims[0].evidence_ids == list(result.tools[-1].evidence_ids)
+    if limit is None:
+        assert result.termination_reason == "completed" and result.answer.status == "answered"
+        assert result.usage.input_tokens == 36130 and len(result.tools) == 4 and turns == 5
+    else:
+        assert result.termination_reason == "token_limit" and result.answer.status == "partial"
+        assert result.usage.input_tokens == 7700 and len(result.tools) == 1 and turns == 2
+
+
+def test_reserved_output_budget_and_citation_validation(monkeypatch, indexed_repo):
+    ari, repo, _ = indexed_repo
+    turns = 0
+
+    def respond(messages, info):
+        nonlocal turns
+        turns += 1
+        if turns == 1:
+            parts = [ToolCallPart("read_source", {"path": "src/example.py", "start_line": 2, "end_line": 3})]
+            return ModelResponse(parts=parts, usage=RequestUsage(input_tokens=200, output_tokens=1900))
+        assert turns == 2 and not info.function_tools
+        assert info.model_settings["max_tokens"] <= 4096 - 1900
+        assert any(item["start_line"] == 2 and item["end_line"] == 3 for item in prompt_evidence(messages))
+        return ModelResponse(parts=answer("unknown-id"), usage=RequestUsage(input_tokens=200, output_tokens=40))
+
+    monkeypatch.setattr(generation, "_gemini_model", lambda name: FunctionModel(respond))
+    result = ari.ask(repo.id, "Explain the function.")
+    assert turns == 2 and len(result.tools) == 1
+    assert result.termination_reason == "token_limit" and result.answer.status == "insufficient_evidence"
+    assert not result.answer.claims and "validation" in result.answer.limitations[0]
+
+
+def test_reserved_synthesis_after_transient_provider_error(monkeypatch, indexed_repo):
+    ari, repo, _ = indexed_repo
+
+    def read(messages, info):
+        return [ToolCallPart("read_source", {"path": "src/example.py", "start_line": 2, "end_line": 3})]
+
+    def fail(messages, info):
+        raise ModelHTTPError(503, "offline", "private provider payload")
+
+    def synthesize(messages, info):
+        assert not info.function_tools
+        item = prompt_evidence(messages)[-1]
+        return answer(item["id"], status="partial", limitations=["More source needed."])
+
+    calls = install_model(monkeypatch, read, fail, synthesize)
+    result = ari.ask(repo.id, "Explain the function.")
+    assert len(calls) == 3 and result.termination_reason == "provider_error" and result.answer.status == "partial"
+    assert result.answer.claims[0].evidence_ids == list(result.tools[0].evidence_ids)
 
 
 def test_timeout_is_bounded_and_provider_failure_is_sanitized(monkeypatch, indexed_repo):
@@ -328,9 +418,13 @@ def test_timeout_is_bounded_and_provider_failure_is_sanitized(monkeypatch, index
         pytest.fail("model deadline did not cancel the request")
 
     monkeypatch.setattr(generation, "ANSWER_TIMEOUT", 1)
-    install_model(monkeypatch, slow)
+    def synthesize(messages, info):
+        assert not info.function_tools
+        return answer(prompt_evidence(messages)[0]["id"], status="partial", limitations=["More source needed."])
+
+    calls = install_model(monkeypatch, slow, synthesize)
     result = ari.ask(repo.id, "Wait forever.")
-    assert result.answer.status == "insufficient_evidence"
+    assert len(calls) == 2 and result.answer.status == "partial"
     assert result.termination_reason == "timeout" and result.generation_seconds < 3
 
     def fail(messages, info):
@@ -339,4 +433,4 @@ def test_timeout_is_bounded_and_provider_failure_is_sanitized(monkeypatch, index
     calls = install_model(monkeypatch, fail)
     cli = CliRunner().invoke(app, ["--data-dir", str(ari.data_dir), "ask", repo.id, "Question?", "--format", "json"])
     assert cli.exit_code == 1 and len(calls) == 1 and not cli.stdout
-    assert "429" in cli.stderr and "private provider payload" not in cli.stderr
+    assert "provider_error" in cli.stderr and "429" in cli.stderr and "private provider payload" not in cli.stderr

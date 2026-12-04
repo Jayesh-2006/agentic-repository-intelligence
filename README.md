@@ -2,7 +2,7 @@
 
 ARI is a standalone repository retrieval engine with a CLI and Python API. CocoIndex discovers files, splits source and incrementally synchronizes persistent local Qdrant. CodeRankEmbed and BM25 supply the dense and sparse search vectors. Qdrant combines the two rankings using reciprocal rank fusion (RRF). ARI can return ranked chunks or assemble verbatim source into budgeted Markdown and JSON.
 
-The optional `ask` command answers repository questions with Gemini. It starts with optimized retrieval and can fetch additional source before citing the evidence it used.
+The `ask` command answers repository questions with Gemini. It starts with optimized retrieval and can fetch additional source before citing the evidence it used.
 
 ## Install on Windows
 
@@ -42,29 +42,29 @@ Both modes select the same chunks in Qdrant rank order using the exact cost of s
 
 Packed output defaults to Markdown on stdout. Use `--output` to write a new UTF-8 file. JSON includes the exact Markdown `context`, segment text and source locations, index identity, rank decisions and statistics. The budget counts the full Markdown string with `cl100k_base`, including formatting. JSON metadata is outside the context budget. A budget of zero or one too small for any candidate yields empty context. `--tokenizer` selects a different available tiktoken encoding.
 
-The first use of a tokenizer can download its vocabulary. For a persistent offline cache, set `TIKTOKEN_CACHE_DIR` before the first packed search and reuse the same path in later sessions. For example, set `$env:TIKTOKEN_CACHE_DIR = Join-Path $HOME '.ari\tokenizers'`. The Python API uses the same cache setting.
+The first use of a tokenizer can download its vocabulary. For a persistent offline cache, set `TIKTOKEN_CACHE_DIR` before the first packed search and reuse the same path in later sessions. For example, from the project root, set `$env:TIKTOKEN_CACHE_DIR = Join-Path (Get-Location) 'data\tokenizers'`. The Python API uses the same cache setting.
 
 `same_selection_assembly_savings_tokens` is the standard token count minus the final token count for the same selection. `duplicate_source_chars_eliminated` counts repeated characters removed during assembly. Its subset `contained_source_chars_skipped` counts characters in fully covered ranges omitted as separate segments. Their ranks remain part of the merged provenance and their decisions remain `accepted`. `assembly_fallback` records whether optimized mode returned the standard rendering because the merged version exceeded the budget.
 
 ## Ask a repository question
 
-Install the optional Google provider. Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment. If you use a local `.env`, add a `GEMINI_API_KEY` entry, keep the file private, and pass `--env-file .env` to `uv run`. The project ignores `.env` files. [Google AI Studio key setup](https://ai.google.dev/gemini-api/docs/api-key)
+The standard install includes the Gemini provider. Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment or in the project-root `.env` file. ARI loads that file automatically and preserves variables already set in the process environment. Keep the file private. Git ignores `.env` files. [Google AI Studio key setup](https://ai.google.dev/gemini-api/docs/api-key)
 
 ```powershell
-uv sync --locked --extra generation
-uv run --locked --extra generation --env-file .env ari ask itsdangerous "How does timestamp validation reject expired signatures?"
-uv run --locked --extra generation --env-file .env ari ask itsdangerous "Where is TimestampSigner implemented?" --budget 2000 --format json
+uv run ari list
+uv run ari ask itsdangerous "How does timestamp validation reject expired signatures?"
+uv run ari ask itsdangerous "Where is TimestampSigner implemented?" --budget 2000 --format json
 ```
 
-`ask` sends the question, selected source text, repository-relative paths and line labels to the Gemini API. Use it with public source or source you have permission to send to Google. Indexing and `search` run locally after setup and require only the base install.
+`ask` sends the question, selected source text, repository-relative paths and line labels to the Gemini API. Use it with public source or source you have permission to send to Google. Indexing and `search` run locally after setup.
 
 The default model is `gemini-3.1-flash-lite`. Set `ARI_GEMINI_MODEL`, pass `--model`, or use the Python `model=` argument to choose another Gemini model that supports function calling. `--budget` defaults to 4,000 `cl100k_base` tokens of optimized Markdown. ARI supplies the selected verbatim segments as JSON with evidence IDs, paths and line numbers. Provider input tokens are counted separately from the local packing budget.
 
-Gemini can answer directly or make up to three follow-up calls. `search_repository` retrieves related source with a 1,000-token response cap. `exact_search` finds case-sensitive literal matches and `read_source` reads inclusive line ranges. Both use a 2,000-token response cap. Install ripgrep to enable literal search. Follow-up source is checked against the indexed file hash. After editing a worktree, run `ari refresh REPOSITORY` to ask about the new version. [Install ripgrep](https://github.com/BurntSushi/ripgrep#installation)
+Gemini answers directly when the initial evidence is sufficient and can make up to eight follow-up calls to fill gaps. `search_repository` retrieves related source with a 1,000-token response cap. `exact_search` finds case-sensitive literal matches and `read_source` reads inclusive line ranges, including the missing lines of a truncated function. Both use a 2,000-token response cap. Install ripgrep to enable literal search. Follow-up source is checked against the indexed file hash. After editing a worktree, run `ari refresh REPOSITORY` to ask about the new version. [Install ripgrep](https://github.com/BurntSushi/ripgrep#installation)
 
-An answer can use up to five model responses, including one correction for invalid output. Gemini requests time out after 30 seconds, with a 90-second limit for the generation loop. Input and output usage are checked after each response. An active local embedding operation can delay shutdown. If initial retrieval selects no source, ARI returns `insufficient_evidence` locally.
+An answer can use up to ten model responses. If investigation hits a limit before producing a valid answer, ARI reserves one request with repository tools disabled and asks Gemini to answer from the collected evidence. The 90-second generation deadline sets aside up to 30 seconds for synthesis, and each Gemini request has a 30-second timeout. ARI also sets aside output tokens within the 4,096-token cumulative output limit. An active local embedding operation can delay shutdown. If initial retrieval selects no source, ARI returns `insufficient_evidence` locally.
 
-Markdown answers include claims, cited paths and line ranges, and evidence gaps. JSON also includes the exact source slices, offsets, file hashes, index identity, packing statistics, follow-up timings and provider-reported input, output, cached and reasoning tokens. Citation validation checks that every ID resolves to source supplied in the run. Provider failures are reported on stderr with a nonzero exit code.
+Markdown answers include claims, cited paths and line ranges, evidence gaps, and why investigation stopped. JSON also includes the exact source slices, offsets, file hashes, index identity, packing statistics, follow-up timings and provider token usage. Stop reasons distinguish `tool_limit`, `token_limit`, `timeout`, and `provider_error`. Citation validation checks that every ID was supplied to the model. Terminal provider failures are reported on stderr with a nonzero exit code.
 
 ```python
 from ari import Ari
@@ -73,13 +73,14 @@ result = Ari().ask("itsdangerous", "Where is TimestampSigner implemented?", toke
 print(result.to_markdown(), end="")
 ```
 
-The Python API reads credentials from the process environment too. Use `uv run --locked --extra generation --env-file .env python your_script.py` to load the same local configuration.
+The Python API uses the same environment and `.env` settings. Run your script with `uv run python your_script.py`.
 
 ## Configuration
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `ARI_DATA_DIR` | `~/.ari` | Registry, managed clones, CocoIndex state, Qdrant and model downloads. `ari --data-dir PATH` overrides it. |
+| `ARI_DATA_DIR` | Project-root `data/` | Registry, managed clones, CocoIndex state, Qdrant and model downloads. For a local checkout, the default is resolved from the ARI source location. `ari --data-dir PATH` takes precedence over `ARI_DATA_DIR`. |
+| `ARI_INPUT_TOKEN_LIMIT` | Unset | Optional positive cumulative Gemini input-token limit for production. ARI estimates when to stop investigation and reserves room for synthesis. Gemini's reported counts are checked after each response. |
 | `ARI_EMBED_BATCH_SIZE` | `16` | Maximum inputs per CodeRankEmbed batch. Set a smaller positive value for less VRAM use. ARI halves the effective batch and retries after a CUDA out-of-memory error. |
 | `search --limit` | `50` | Maximum fused candidates returned. |
 | `search --prefetch` | `50` | Candidate limit for each retrieval leg. |
@@ -129,9 +130,9 @@ uv run --locked pytest -q
 The live fixture uses the same model assets and persistent Qdrant mode as normal indexing, with disposable index state. To enable it after the first index, point it at the model cache from your ARI data directory:
 
 ```powershell
-$env:ARI_TEST_MODEL_CACHE = Join-Path $HOME '.ari\models'
+$env:ARI_TEST_MODEL_CACHE = Join-Path (Get-Location) 'data\models'
 $env:HF_HUB_OFFLINE = '1'
 uv run --locked pytest -q
 ```
 
-Run `uv run --locked --extra generation pytest -q tests/test_grounded_generation.py tests/test_agentic_investigation.py` for the offline generation tests. Generation validation and historical experiments are recorded in [Implementation status](docs/STATUS.md#part-2).
+In a separate shell, set `$env:PYTHON_DOTENV_DISABLED = '1'` and clear any `GEMINI_API_KEY` or `GOOGLE_API_KEY` variables before running the offline generation tests with `uv run --locked pytest -q tests/test_grounded_generation.py tests/test_agentic_investigation.py`. Keep pytest's temporary fixtures outside the checkout so the project's Git ignore rules leave them visible to the tests. Generation validation and historical experiments are recorded in [Implementation status](docs/STATUS.md#part-2).

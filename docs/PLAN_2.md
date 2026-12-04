@@ -1,12 +1,12 @@
 # ARI 3.0 — Part 2 generation design
 
-ARI answers repository questions against the finalized Part 1 index. The CLI entry point is `ari ask` and the Python entry point is `Ari.ask()`. The `generation` extra adds Pydantic AI and its Gemini provider. Part 1 indexing, hybrid search and context export remain available in the base install. [Part 1 design](PLAN.md)
+ARI answers repository questions against the finalized Part 1 index. The CLI entry point is `ari ask` and the Python entry point is `Ari.ask()`. The standard install includes Pydantic AI and its Gemini provider. [Part 1 design](PLAN.md)
 
 ## Request flow
 
 1. Validate the question and run `Ari.retrieve` in optimized mode with the existing ranking and a 4,000-token default context budget.
 2. Package the selected verbatim segments with run-local evidence IDs, repository-relative paths and inclusive line labels. If nothing fits, return `insufficient_evidence` locally.
-3. Run one Pydantic AI agent. Gemini can submit a structured answer immediately or ask for missing source using the tools below.
+3. Run one Pydantic AI agent. Gemini answers when the evidence is sufficient, reads missing lines of truncated functions, and searches for missing definitions or references. It attempts to resolve identifiable gaps before returning a partial answer and avoids searches and reads that repeat evidence it already has.
 4. Validate citations and render the answer with sources. Keep file hashes, character offsets, retrieval provenance and timing locally.
 
 ## Repository tools
@@ -21,9 +21,11 @@ The caps count the full compact JSON tool response with `cl100k_base`. Follow-up
 
 ## Execution and answers
 
-Pydantic AI manages the tool loop. Each run permits three follow-up repository calls and up to five model responses, including one output correction. Requests have a 30-second timeout and the generation loop has a 90-second deadline. Gemini SDK retries are disabled. The cumulative usage thresholds are 30,000 input and 4,096 output tokens, checked after each response.
+Pydantic AI manages the tool loop. Each answer permits up to eight follow-up repository calls and ten model requests. The last request is reserved for synthesis if investigation stops before a valid answer. The same agent receives collected evidence in a fresh prompt with repository tools disabled and uses the same citation validator. The synthesis request has no output retry. A recoverable provider failure after a follow-up can also trigger this request.
 
-The answer schema uses `answered` for fully supported answers, `partial` for supported claims with specific evidence gaps and `insufficient_evidence` when no claim is supported. The application checks that cited IDs reached the model and that claims and limitations match the answer status. Claim coverage still depends on the source gathered and the model's reasoning. JSON reports the run's evidence, tool calls, provider usage and generation time.
+Each request has a 30-second timeout. The 90-second generation deadline sets aside up to 30 seconds for synthesis, and the cumulative 4,096-output-token limit reserves at least 1,024 before another investigation request. `ARI_INPUT_TOKEN_LIMIT` optionally sets a positive cumulative input-token limit. The default has no cumulative input cap. With a configured cap, ARI estimates input headroom before sending another investigation request and fits whole evidence entries into the remaining synthesis budget. Provider counts are checked after responses, so the estimates can differ from billed use. Gemini SDK retries are disabled.
+
+The answer schema uses `answered` for fully supported answers, `partial` for supported claims with specific evidence gaps and `insufficient_evidence` when no claim is supported. The application checks that cited IDs reached the model and that claims and limitations match the answer status. Partially supported answers can carry a `tool_limit`, `token_limit`, `timeout`, or `provider_error` stop reason. JSON reports the run's evidence, tool calls, provider usage and generation time.
 
 The default model is `gemini-3.1-flash-lite`. Set `ARI_GEMINI_MODEL` or pass an explicit override. Gemini receives the question and evidence needed to answer it. Use public source or source authorized for that provider.
 

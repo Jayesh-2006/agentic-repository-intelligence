@@ -10,7 +10,7 @@ from ari.context.optimizer import ContextIndex
 
 pytest.importorskip("pydantic_ai", reason="install the optional generation extra")
 
-from pydantic_ai.exceptions import ModelConnectionError, ModelHTTPError, ModelTimeoutError
+from pydantic_ai.exceptions import ModelConnectionError, ModelHTTPError
 from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -137,7 +137,6 @@ def test_cli_markdown_and_json(monkeypatch, indexed_context):
     (ModelHTTPError(429, "test", "private provider payload"), "HTTP 429"),
     (ModelHTTPError(503, "test", "private provider payload"), "HTTP 503"),
     (ModelConnectionError("test", "private provider payload"), "Could not connect"),
-    (ModelTimeoutError("test", "private provider payload"), "timed out"),
 ])
 def test_cli_provider_errors_are_sanitized_and_not_retried(monkeypatch, indexed_context, error, message):
     calls = []

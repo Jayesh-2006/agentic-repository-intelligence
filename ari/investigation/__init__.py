@@ -62,7 +62,9 @@ class AskResult(BaseModel):
     generation_seconds: float = 0
     usage: GenerationUsage = Field(default_factory=GenerationUsage)
     tools: tuple[ToolCall, ...] = ()
-    termination_reason: Literal["completed", "no_evidence", "usage_limit", "timeout"] = "completed"
+    termination_reason: Literal[
+        "completed", "no_evidence", "usage_limit", "tool_limit", "token_limit", "timeout", "provider_error",
+    ] = "completed"
 
     def to_markdown(self) -> str:
         lines = _answer_lines(self.answer, self.evidence)
@@ -75,6 +77,8 @@ class AskResult(BaseModel):
             ])
             if self.usage.unmeasured_requests:
                 lines.append(f"Usage was missing for {self.usage.unmeasured_requests} responses.")
+        if self.termination_reason not in ("completed", "no_evidence"):
+            lines.append(f"Investigation stopped at {self.termination_reason.replace('_', ' ')}.")
         return "\n".join(lines) + "\n"
 
 

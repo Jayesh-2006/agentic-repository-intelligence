@@ -338,3 +338,32 @@ The smoke runner verified both public origins, pinned Git revisions and all 468 
 Successful citations resolved to supplied source. The targeted tool payloads used 973 and 646 local tokens for the two hybrid results and 1,454 for the read. The unsupported case also stayed under its per-response caps. Its limitation described searches for matching source, and the trace shows three bounded hybrid searches. Cold model initialization contributes to wall time. This small smoke test verifies direct answers, targeted tool use and abstention, with a known grounded-completeness gap for `GetHead` and variable provider availability. The app validates citation IDs and status shape. It relies on the model to judge whether its claims fully cover the question.
 
 The local runner and snapshots are under `.uv-cache/part2-final/`. Work stopped after consolidating and validating the generation path.
+
+### Local developer setup
+
+The standard install includes the Gemini provider and `python-dotenv` at their existing locked versions. A local checkout loads its root `.env` without replacing variables already set in the process. Storage defaults to the checkout's `data/` directory. An explicit data directory takes precedence over `ARI_DATA_DIR`.
+
+- `uv lock --check --offline` passed. The lockfile changes affect only the project's dependency declarations. The installed PyTorch reported `2.7.1+cu126`, CUDA `12.6`, and an available GPU.
+- `uv run ari list` found the existing BuildFlow index with 226 chunks. A separate Python check from outside the checkout verified `.env` loading, environment precedence, and the data-directory default and overrides.
+- The two existing offline generation test modules passed all 25 tests with `.env` disabled and a fresh Windows temporary directory outside the checkout. Initial runs exposed interference from local credentials and Git ignore rules for fixtures inside the checkout.
+- Live `ari ask` verification was deferred during the developer setup change. The follow-up check is recorded below.
+
+### Investigation follow-through
+
+The agent now allows up to eight repository calls and ten model responses, reserving two responses for the answer and a possible citation correction. The prompt directs Gemini to read the missing lines of truncated functions and search for missing definitions or references before reporting a gap. It also directs Gemini to answer as soon as it has sufficient evidence and avoid redundant lookups.
+
+The existing 30-second request timeout, 90-second generation deadline, 30,000-input and 4,096-output cumulative token thresholds, and per-tool caps remain in force. A long context or a slow model response can exhaust those limits before the eighth call.
+
+The focused offline command `.venv\Scripts\python.exe -B -m pytest -q -rs --tb=short tests/test_grounded_generation.py tests/test_agentic_investigation.py --basetemp <external-temp>` passed all 25 tests in 14.29 s with `.env` disabled and the final prompt. The updated boundary cases verify eight consecutive calls followed by an answer and a citation correction, and reject a nine-call batch before any tool runs.
+
+The BuildFlow smoke test ran `uv run ari ask buildFlow "How does run_workers coordinate threads?" --format json` with the default model and context budget. After an initial HTTP 503, the next run received `src/scheduler/scheduler.cpp:1–45` and `79–108` in initial retrieval. A hybrid search returned only source already present. Gemini then read lines 36–77 and cited the result for the condition-variable wait, the unlock around task execution, the dependency updates, and notification. It returned `answered` after two tool calls and three model responses, with 18,901 input tokens and 297 output tokens. The read repeated lines 36–45, so the prompt was tightened to read a known file first and start at the first missing line.
+
+With the final prompt, Gemini chose `read_source` twice and made no searches. It reread visible lines 36–45, then independently fetched the entire missing range at lines 46–78. It cited those missing lines for the wait predicate, mutex release and reacquisition around task execution, successor enqueueing, and worker notification. The result was `answered` with four claims and no declared limitations. The run used three model responses, 17,476 input tokens, 365 output tokens, and 12.80 s of model time. The extra read shows that the instruction to skip visible lines is still advisory. This check covers one BuildFlow question.
+
+### Reserved answer synthesis
+
+The cumulative input-token cap is disabled by default. `ARI_INPUT_TOKEN_LIMIT` enables it for deployments that need an input budget. The eight-tool and per-tool caps are unchanged. Investigation sets aside one model request, up to 30 seconds of the existing 90-second deadline, and at least 1,024 of the existing 4,096 output tokens. When a configured input limit is present, ARI estimates the next request's cost before continuing and gives synthesis priority for the reserved input budget.
+
+If investigation stops without a valid answer, the same agent gets one tools-disabled request with the collected evidence and the existing citation validator. Synthesis can return a supported partial answer. Diagnostics distinguish tool and token limits, timeout, and provider error. Terminal provider errors still exit with a sanitized diagnostic. Provider input counts are available only after responses, so a configured input limit can detect an overrun after it has been billed.
+
+The two focused generation test modules passed all 28 tests in 26.44 s using `.venv\Scripts\python.exe -B -m pytest -q -rs --tb=short tests/test_grounded_generation.py tests/test_agentic_investigation.py --basetemp <external-temp>` with `.env` disabled. The simulated 36,130-input-token run completed after five responses and four tool calls with the default configuration. With a 12,000-token input limit, the simulated run stopped at one tool call and synthesized a cited partial answer at 7,700 total input tokens. Additional checks exercised the output reserve, citation rejection without a second synthesis attempt, the tool limit, the investigation deadline, and transient and terminal provider failures. No live provider call was used for this change.

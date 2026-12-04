@@ -12,6 +12,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 import portalocker
+from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models
 
 from ..context.optimizer import (
@@ -56,7 +57,10 @@ class Candidate:
 
 class Ari:
     def __init__(self, data_dir: str | Path | None = None) -> None:
-        self.data_dir = Path(data_dir or os.environ.get("ARI_DATA_DIR") or Path.home() / ".ari").expanduser().resolve()
+        project_root = Path(__file__).resolve().parents[2]
+        load_dotenv(project_root / ".env", override=False)
+        default_data_dir = project_root / "data"
+        self.data_dir = Path(data_dir or os.environ.get("ARI_DATA_DIR") or default_data_dir).expanduser().resolve()
         self._embeddings = Embeddings(self.data_dir / "models")
 
     @contextmanager
@@ -175,7 +179,7 @@ class Ari:
         except ModuleNotFoundError as exc:
             if exc.name != "pydantic_ai":
                 raise
-            raise AriError("Install generation support with `uv sync --locked --extra generation`.") from None
+            raise AriError("Install the project dependencies with `uv sync --locked`.") from None
 
         question = question.strip()
         if not question:
