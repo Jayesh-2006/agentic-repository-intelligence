@@ -1,0 +1,240 @@
+{
+  "repositories": [
+    {
+      "id": "buildflow",
+      "name": "BuildFlow",
+      "revision": "453dc1bfac45a05530bb490797be51bf9e78a933",
+      "ref": null,
+      "origin": null,
+      "language": "C++",
+      "refresh": {"edit":"src/scanner/depfile.cpp","rename":"tests/depfile_test.cpp","delete":"docs/DESIGN.md"},
+      "queries": [
+        {
+          "id": "bf01",
+          "category": "identifier",
+          "query": "Where is ObjectStore::restore implemented?",
+          "requirements": [
+            {"label":"ObjectStore::restore definition","alternatives":[[["src/cache/object_store.cpp",134,137]]]}
+          ]
+        },
+        {
+          "id": "bf02",
+          "category": "behavior",
+          "query": "How does the critical-path scheduler decide which ready job to run first, including ties?",
+          "requirements": [
+            {"label":"Compute remaining critical-path duration in reverse topological order","alternatives":[[["src/scheduler/scheduler.cpp",94,103]]]},
+            {"label":"Ready heap comparator and deterministic smaller-task-ID tie break","alternatives":[[["src/scheduler/scheduler.cpp",19,25]]]}
+          ]
+        },
+        {
+          "id": "bf03",
+          "category": "cross_file",
+          "query": "Trace how the local executor captures a compiler dependency file and turns its entries into paths recorded with the task result.",
+          "requirements": [
+            {"label":"Choose a depfile and pass the compiler dependency flags","alternatives":[[["src/executor/local.cpp",85,96]]]},
+            {"label":"Read dependency file into TaskResult","alternatives":[[["src/executor/local.cpp",111,113]]]},
+            {"label":"Parser joins each prerequisite filename to the working directory","alternatives":[[["src/scanner/depfile.cpp",33,41]]]}
+          ]
+        },
+        {
+          "id": "bf04",
+          "category": "code_to_test",
+          "query": "Which test demonstrates that Attempts::disconnect reassigns a lost job and only the replacement can publish once?",
+          "requirements": [
+            {"label":"Test disconnects original owner and checks same task with fresh attempt ID","alternatives":[[["tests/attempts_test.cpp",14,20],["tests/attempts_test.cpp",26,29]]]},
+            {"label":"Test asserts a single publication and rejects duplicate or stale attempts","alternatives":[[["tests/attempts_test.cpp",30,37]]]}
+          ]
+        },
+        {
+          "id": "bf05",
+          "category": "test_to_code",
+          "query": "The KeepsABackslashImmediatelyBeforeAnEscapedSpace test expects a literal backslash and space in a dependency path. Which parser logic preserves both?",
+          "requirements": [
+            {"label":"Count a run of backslashes","alternatives":[[["src/scanner/depfile.cpp",57,62]]]},
+            {"label":"Preserve half the backslashes and consume an escaped space for an odd count","alternatives":[[["src/scanner/depfile.cpp",68,75]]]}
+          ]
+        },
+        {
+          "id": "bf06",
+          "category": "configuration",
+          "query": "Which flags do I use to record a build timing profile and reuse it to enable critical-path scheduling?",
+          "requirements": [
+            {"label":"Capture and replay commands, or CLI options and enforcement","alternatives":[[["README.md",30,30]],[["src/main.cpp",19,20],["src/main.cpp",76,79]]]}
+          ]
+        },
+        {
+          "id": "bf07",
+          "category": "error_handling",
+          "query": "When the task graph contains a dependency cycle, where does it reject the graph and how is the diagnostic assembled from output names?",
+          "requirements": [
+            {"label":"Reject a graph with unresolved nodes after topological walk","alternatives":[[["src/graph/task_graph.cpp",84,86]]]},
+            {"label":"Follow blocked predecessors and render the cycle path","alternatives":[[["src/graph/task_graph.cpp",24,37]]]}
+          ]
+        },
+        {
+          "id": "bf08",
+          "category": "no_evidence",
+          "query": "Which environment variables supply the S3 bucket name and credentials for a shared BuildFlow object cache?",
+          "assessment": "Source, CLI and docs describe a filesystem object store and local workers. A repository search for S3 and bucket terms found no such cache implementation.",
+          "requirements": []
+        }
+      ]
+    },
+    {
+      "id": "humanize",
+      "name": "humanize",
+      "revision": "2968d44280a68f775db73ddeb2f2fc6c05edac84",
+      "ref": "4.12.3",
+      "origin": "https://github.com/python-humanize/humanize",
+      "language": "Python",
+      "refresh": {"edit":"src/humanize/lists.py","rename":"tests/test_lists.py","delete":"tests/test_filesize.py"},
+      "queries": [
+        {
+          "id": "hu01",
+          "category": "identifier",
+          "query": "Where is _convert_aware_datetime implemented?",
+          "requirements": [
+            {"label":"Definition and conversion of timezone-aware datetimes","alternatives":[[["src/humanize/time.py",281,289]]]}
+          ]
+        },
+        {
+          "id": "hu02",
+          "category": "functionality",
+          "query": "How does the list formatter join three or more items with commas and a final 'and'?",
+          "requirements": [
+            {"label":"Join all items before the last with commas and append the final conjunction","alternatives":[[["src/humanize/lists.py",35,36]],[["src/humanize/lists.py",17,19]]]}
+          ]
+        },
+        {
+          "id": "hu03",
+          "category": "behavior",
+          "query": "How does naturaltime decide between 'ago', 'from now', and 'now'?",
+          "requirements": [
+            {"label":"Derive tense from date comparison for a datetime or timedelta","alternatives":[[["src/humanize/time.py",263,270]]]},
+            {"label":"Select the phrase and handle the 'a moment' special case","alternatives":[[["src/humanize/time.py",272,278]]]}
+          ]
+        },
+        {
+          "id": "hu04",
+          "category": "cross_file",
+          "query": "How does intcomma use the active locale to parse and render a number with localized decimal and thousands separators?",
+          "requirements": [
+            {"label":"Look up separators and normalize a localized string to a number","alternatives":[[["src/humanize/number.py",149,159]]]},
+            {"label":"Render decimal and grouping separators","alternatives":[[["src/humanize/number.py",167,178]]]},
+            {"label":"Look up the current locale or fall back to comma and dot","alternatives":[[["src/humanize/i18n.py",189,193],["src/humanize/i18n.py",202,206]]]}
+          ]
+        },
+        {
+          "id": "hu05",
+          "category": "code_to_test",
+          "query": "Which naturalsize tests cover both binary KiB and the compact GNU K output?",
+          "requirements": [
+            {"label":"Binary and GNU cases","alternatives":[[["tests/test_filesize.py",37,37],["tests/test_filesize.py",70,70]],[["tests/test_filesize.py",47,47],["tests/test_filesize.py",57,57]]]},
+            {"label":"Parameterized test invokes naturalsize with those arguments","alternatives":[[["tests/test_filesize.py",86,87]]]}
+          ]
+        },
+        {
+          "id": "hu06",
+          "category": "test_to_code",
+          "query": "The bogus-call test expects naturaldelta(1, minimum_unit='years') to raise ValueError. Where is that restriction enforced?",
+          "requirements": [
+            {"label":"Minimum-unit lookup and allowlist with ValueError","alternatives":[[["src/humanize/time.py",135,139]]]}
+          ]
+        },
+        {
+          "id": "hu07",
+          "category": "configuration",
+          "query": "Where does packaging declare that compiled .mo translation catalogs should be included as build artifacts?",
+          "requirements": [
+            {"label":"Hatch artifact configuration","alternatives":[[["pyproject.toml",53,54]]]}
+          ]
+        },
+        {
+          "id": "hu08",
+          "category": "no_evidence",
+          "query": "Which helper compresses IPv6 addresses to their shortest printable representation?",
+          "assessment": "Package modules, tests, and README were searched for IP address, IPv4 and IPv6; no address formatter exists in the pinned tree.",
+          "requirements": []
+        }
+      ]
+    },
+    {
+      "id": "chi",
+      "name": "Chi",
+      "revision": "71307f9b7e4e9527638bc951c42b782cd1560331",
+      "ref": "v5.2.1",
+      "origin": "https://github.com/go-chi/chi",
+      "language": "Go",
+      "refresh": {"edit":"middleware/timeout.go","rename":"middleware/request_id_test.go","delete":"middleware/recoverer_test.go"},
+      "queries": [
+        {
+          "id": "chi01",
+          "category": "identifier",
+          "query": "URLParamFromCtx",
+          "requirements": [
+            {"label":"Definition looks up the routing context and falls back to empty","alternatives":[[["context.go",18,22]]]}
+          ]
+        },
+        {
+          "id": "chi02",
+          "category": "functionality",
+          "query": "Where does Chi enforce a time limit on a request handler, and how does it return Gateway Timeout when the deadline expires?",
+          "requirements": [
+            {"label":"Create deadline context and pass it to the handler","alternatives":[[["middleware/timeout.go",35,35],["middleware/timeout.go",43,44]]]},
+            {"label":"Deferred deadline check sets HTTP 504","alternatives":[[["middleware/timeout.go",36,41]]]}
+          ]
+        },
+        {
+          "id": "chi03",
+          "category": "cross_file",
+          "query": "How does the GetHead middleware dispatch an unmatched HEAD request to a GET handler while the handler still receives a HEAD request? Trace the handoff to the router.",
+          "requirements": [
+            {"label":"Check for explicit HEAD route and set only routing method on fallback","alternatives":[[["middleware/get_head.go",29,33]]]},
+            {"label":"Mux looks up routing method and calls handler with original request","alternatives":[[["mux.go",465,468],["mux.go",475,481]]]}
+          ]
+        },
+        {
+          "id": "chi04",
+          "category": "code_to_test",
+          "query": "Which test proves the RequestID middleware reads a caller-supplied ID from a custom header such as X-Trace-Id?",
+          "requirements": [
+            {"label":"Test sends custom header and expects the supplied ID","alternatives":[[["middleware/request_id_test.go",36,44]]]},
+            {"label":"Test configures the header, runs the middleware, and asserts the response","alternatives":[[["middleware/request_id_test.go",55,60],["middleware/request_id_test.go",65,69]]]}
+          ]
+        },
+        {
+          "id": "chi05",
+          "category": "test_to_code",
+          "query": "TestMountingExistingPath mounts the same path twice and expects a panic. Which production check triggers it?",
+          "requirements": [
+            {"label":"Mux.Mount rejects the existing wildcard mount at either path form","alternatives":[[["mux.go",302,304]]]}
+          ]
+        },
+        {
+          "id": "chi06",
+          "category": "configuration",
+          "query": "Which Go version does this checkout declare as the language version in the root module manifest?",
+          "requirements": [
+            {"label":"Root module directive declares Go 1.20","alternatives":[[["go.mod",5,5]]]}
+          ]
+        },
+        {
+          "id": "chi07",
+          "category": "error_handling",
+          "query": "How does Recoverer handle http.ErrAbortHandler versus an ordinary panic, including when it writes a 500 response?",
+          "requirements": [
+            {"label":"ErrAbortHandler is re-panicked without logging","alternatives":[[["middleware/recoverer.go",25,30]]]},
+            {"label":"Ordinary panic logged and 500 written unless Connection is Upgrade","alternatives":[[["middleware/recoverer.go",32,41]]]}
+          ]
+        },
+        {
+          "id": "chi08",
+          "category": "no_evidence",
+          "query": "Where does the core Chi repository implement the Redis-backed per-user request limiter, and how are its bucket keys constructed?",
+          "assessment": "The README points to an external rate-limiter package and core Throttle limits concurrent requests. Source inspection and search found no Redis-backed implementation.",
+          "requirements": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,274 +1,86 @@
-# Agentic Repository Intelligence (ARI)
+# ARI 3.0
 
-**An agentic codebase assistant that indexes a repository, traces code relationships, answers questions with source evidence, and can perform guarded code changes.**
+Agentic Repository Intelligence indexes a repository and retrieves relevant source code, documentation, and tests. Use the CLI or Python API to inspect ranked results, export source context within a token budget, or ask Gemini a question with file and line citations.
 
-ARI combines static Python analysis, lexical retrieval, a repository relationship graph, and a bounded LangGraph agent in one workflow. Use it from the terminal or through a Streamlit interface to understand unfamiliar codebases, investigate dependencies, and explore implementation details without manually searching every file.
+## How it works
 
-## Highlights
+1. **Index.** Register a local directory or clone a public GitHub repository. CocoIndex discovers eligible files, splits source, and updates an on-disk Qdrant index. Chunks retain verbatim source, file hashes, and source positions.
+2. **Retrieve.** CodeRankEmbed supplies dense vectors and FastEmbed BM25 supplies sparse vectors. Qdrant combines the two result lists with reciprocal rank fusion.
+3. **Pack.** Standard and optimized modes select the same chunks in rank order under a Markdown token budget. Optimized mode merges verified overlapping or adjacent ranges from the same file version while retaining their provenance. It preserves gaps and uses the standard rendering if the merged output exceeds the budget.
+4. **Answer.** The optional Gemini workflow starts with optimized context. It can run another hybrid search, find a literal identifier with ripgrep, or read a specific line range. Answers cite supplied evidence and can report where it was insufficient.
 
-- **Repository-aware Q&A** — ask natural-language questions about implementation, architecture, configuration, and behavior.
-- **Symbol and dependency exploration** — inspect definitions, callers, callees, import relationships, and related modules.
-- **Evidence-oriented responses** — retrieve relevant repository content and assess whether the evidence supports an answer.
-- **Python-aware indexing** — use AST analysis to extract symbols and build relationships, alongside searchable text chunks for repository files.
-- **Agentic investigation** — a bounded LangGraph workflow can plan work, call repository tools, inspect observations, and produce a final response.
-- **Guarded code modification** — protected writes and commands can use checkpoints, verification, limited repair attempts, and rollback policies.
-- **Context-budget controls** — cap estimated request size and compact older tool observations to help keep model requests within provider limits.
-- **Two ways to work** — use the CLI for direct questions and interactive sessions, or the Streamlit UI for repository browsing and chat.
-- **Local and public GitHub repositories** — open a local project or import a public repository from the UI.
-- **Reusable indexes** — save an index and load it again without rebuilding it on every CLI launch.
+## Install
 
-## Architecture
-
-```mermaid
-flowchart TD
-    A[Local folder or public GitHub repository] --> B[Repository indexing]
-    B --> C[Python AST analysis]
-    B --> D[Searchable text chunks]
-    C --> E[Symbols and relationship graph]
-    D --> F[BM25 lexical retrieval]
-    E --> G[Repository tools]
-    F --> G
-    G --> H[Bounded LangGraph agent]
-    H --> I[Evidence assessment and response]
-    H --> J[Guarded writes or commands]
-    J --> K[Verification and repair]
-    K -->|Verified| L[Keep changes]
-    K -->|Unrepaired and rollback enabled| M[Rollback checkpoint]
-```
-
-### Request lifecycle
-
-1. **Index** — collect repository files, extract Python symbols and relationships, and create searchable text chunks.
-2. **Retrieve** — use lexical search and graph-backed tools to find relevant files, symbols, and source context.
-3. **Investigate** — the agent follows a bounded tool-using workflow to gather evidence relevant to the request.
-4. **Assess** — evaluate the available evidence before returning a response.
-5. **Modify safely, when requested** — protected mutations can be checkpointed, verified, repaired within a configured limit, and rolled back if configured failure conditions are reached.
-
-The AST analysis is strongest for Python. Other supported text files can be searchable without receiving equivalent semantic analysis.
-
-## Tech stack
-
-- **Python** — application, indexing, retrieval, and repository tooling
-- **LangGraph / LangChain** — bounded agent workflow and model integration
-- **Google Gemini API** — language model and tool-calling provider
-- **BM25 (`rank-bm25`)** — lexical retrieval
-- **Python `ast`** — static symbol and relationship extraction
-- **Streamlit** — browser-based interface
-- **Rich** — terminal presentation
-
-## Getting started
-
-### 1. Requirements
-
-- Python **3.10+**
-- A Google Gemini API key
-- Internet access for Gemini requests and public GitHub imports
-- Git recommended for importing public repositories; a ZIP-download fallback is available when Git is unavailable
-
-### 2. Clone the repository
-
-```bash
-git clone <your-repository-url>
-cd <repository-directory>
-```
-
-Or download and extract the project ZIP.
-
-### 3. Create a virtual environment
-
-**Windows PowerShell**
+Windows PowerShell is the validated setup. Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from the ARI checkout.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+uv python install 3.12
+uv sync --locked
+uv run --locked ari --help
 ```
 
-**Windows Command Prompt**
+The Windows lock uses the CUDA 12.6 PyTorch build. CodeRankEmbed uses CUDA when available and falls back to CPU. The first index downloads about 550 MB of model files. The first packed search may also download tokenizer data. Qdrant runs in-process, and subsequent indexing and retrieval can run offline with the assets cached.
 
-```bat
-python -m venv .venv
-.\.venv\Scripts\activate.bat
-```
-
-**Linux / macOS**
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-### 4. Install dependencies
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-### 5. Configure Gemini
-
-Copy `.env.example` to `.env`.
-
-**PowerShell**
+## Index and search
 
 ```powershell
-Copy-Item .env.example .env
+uv run --locked ari add https://github.com/pallets/itsdangerous --ref 2.2.0
+uv run --locked ari index itsdangerous
+uv run --locked ari search itsdangerous "How does timestamp validation reject expired signatures?" --limit 5
+uv run --locked ari search itsdangerous "TimestampSigner" --mode optimized --budget 2000 --format markdown --output context.md
 ```
 
-**Linux / macOS**
+To use a local repository, pass its directory to `ari add`. Use `ari list` to find the repository name or ID. Run `ari refresh REPOSITORY` after editing the registered checkout. A GitHub registration is a shallow clone, and refresh indexes the working tree as it exists on disk.
 
-```bash
-cp .env.example .env
-```
+Packed output supports Markdown and JSON. JSON includes the rendered context, source ranges, file hashes, ranking provenance, and token counts. The budget applies to the full rendered Markdown, including headings and fences, using `cl100k_base` by default.
 
-Add your API key to `.env`:
+ARI stores its registry, managed clones, indexes, and model cache in `data/`. Set `ARI_DATA_DIR` or pass `ari --data-dir PATH` to use another location. For a reusable tokenizer cache, set `TIKTOKEN_CACHE_DIR` before the first packed search.
 
-```dotenv
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-3.5-flash-lite
-GEMINI_TEMPERATURE=0
-```
+## Ask a question
 
-`GOOGLE_API_KEY` is also accepted as an alternative API-key variable.
-
-## Usage
-
-ARI provides a command-line interface and a Streamlit interface.
-
-### Option A — CLI
-
-#### Ask a single question
-
-```bash
-python main.py --repo /path/to/your-repository --query "What are the main modules?"
-```
-
-**Windows example**
+Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment or in a private `.env` file at the ARI checkout root. Install [ripgrep](https://github.com/BurntSushi/ripgrep#installation) to enable literal search.
 
 ```powershell
-python main.py --repo "D:\projects\my-repo" --query "Who calls index_repository?"
+uv run --locked ari ask itsdangerous "Where is TimestampSigner implemented?" --format json
 ```
 
-#### Start an interactive session
+The default model is `gemini-3.1-flash-lite`. Use `--model` or `ARI_GEMINI_MODEL` to override it. The default initial context budget is 4,000 tokens. Follow-up tools and model requests have separate budgets and time limits. ARI sends the question, selected source, relative paths, and line ranges to Gemini. Use source you have permission to send to that provider. Local search and context export work without a Gemini key.
 
-```bash
-python main.py --repo /path/to/your-repository
+## Python API
+
+```python
+from ari import Ari
+
+ari = Ari()
+repo = ari.add(r"C:\path\to\your-repo")
+ari.index(repo.id)
+
+query = "Where are requests validated?"
+result = ari.retrieve(repo.id, query, mode="optimized", token_budget=2000)
+print(result.context, end="")
 ```
 
-You can ask multiple questions in the `Query >` prompt.
+Use `ari.search(repo.id, query)` for raw ranked chunks or `ari.ask(repo.id, query)` for a Gemini answer with citations.
 
-| Command | Action |
-|---|---|
-| `help` or `?` | Show commands and example questions |
-| `status` | Show the active repository, index counts, and model configuration |
-| `refresh` | Re-index the repository from disk |
-| `exit` or `quit` | End the session |
+## Evaluation
 
-#### CLI options
+The [retrieval evaluation](docs/EVALUATION.md) used 24 queries across pinned versions of BuildFlow, humanize, and Chi. The post-correction run used the same cases, including 21 with judged source requirements and three unsupported premises. Reproducing the BuildFlow cases requires a checkout at the recorded revision.
 
-| Option | Description |
-|---|---|
-| `--repo PATH` | Repository to inspect or modify; required |
-| `--query "..."` | Run one query and exit; omit for interactive mode |
-| `--index-dir PATH` | Load a previously saved index |
-| `--max-steps N` | Override `MAX_AGENT_STEPS` for the run |
-| `--plain` | Disable Rich terminal formatting |
-| `--debug` | Print full tracebacks for errors |
+| Metric | Result |
+| --- | ---: |
+| Judged evidence recall in the top 10 | 72.2% |
+| Judged evidence recall in the candidate pool | 94.4% |
+| Judged evidence delivered at 2,000 tokens | 74.6% |
+| Judged evidence delivered at 4,000 tokens | 77.0% |
 
-Without `--index-dir`, ARI indexes the selected repository in memory.
+Optimized packing preserved the exact source coverage of standard packing in all 48 query-and-budget comparisons. On the positive queries, it used 0.92% fewer rendered tokens at 2,000 tokens and 1.11% fewer at 4,000 tokens. The [implementation status](docs/STATUS.md#part-2) records Gemini smoke tests and their outcomes separately.
 
-### Option B — Streamlit UI
+### Limitations
 
-Run the following from the project root:
+- The evaluation used modest repositories on one Windows CUDA machine. Some cross-file requirements remained outside the candidate pool.
+- Unsupported premises can still return ranked chunks. Fusion scores express rank, and additional source may be needed to answer a question.
+- Citation validation checks that the cited evidence was supplied to the model. The model can still overstate what that evidence establishes, as observed in a live smoke test.
 
-```bash
-streamlit run streamlit_app.py
-```
+## Previous versions
 
-The sidebar provides repository-loading options:
-
-- **Public GitHub URL** — import a public repository using its URL or `owner/repo`; a branch can optionally be specified.
-- **Local Folder** — load a repository from a path on the machine running Streamlit.
-- **Cached Repositories** — reopen a repository imported earlier.
-
-After loading a repository, use the chat workspace to ask questions and **Explore repository** to browse indexed files, preview source, and inspect incoming/outgoing symbol relationships from the repository graph.
-
-By default, imported repositories are cached under `data/repos/` and saved indexes under `data/indices/`. These directories are generated at runtime.
-
-### Option C — Build and reuse an index
-
-Build a saved index:
-
-```bash
-python scripts/build_index.py /path/to/repository /path/to/ari-index
-```
-
-Load it for a query:
-
-```bash
-python main.py \
-  --repo /path/to/repository \
-  --index-dir /path/to/ari-index \
-  --query "Where is the request handled?"
-```
-
-Saved indexes reflect the repository at the time they were built.
-
-## Example questions
-
-Try asking ARI questions such as:
-
-- `What are the main modules in this repository?`
-- `Where is RepoService.refresh defined?`
-- `Who calls index_repository?`
-- `What does collect_module call?`
-- `Which modules import src.repository.filesystem?`
-- `How is path_to_module implemented?`
-- `Where is this configuration value read and used?`
-- `Trace the flow from the entry point to the request handler.`
-
-## Configuration
-
-Settings are loaded from environment variables and `.env`. See `.env.example` and `src/agent/config.py` for implementation defaults.
-
-| Variable | Purpose | Default / behavior |
-|---|---|---|
-| `GEMINI_API_KEY` | Gemini API key | Required unless an accepted alternative key variable is set |
-| `GOOGLE_API_KEY` | Alternative API key variable | Used when `GEMINI_API_KEY` is not set |
-| `GEMINI_MODEL` | Model identifier | `gemini-3.5-flash-lite` |
-| `GEMINI_TEMPERATURE` | Sampling temperature | `0` |
-| `MAX_AGENT_STEPS` | Maximum agent decision/tool-using turns | `8` |
-| `MAX_PLAN_STEPS` | Maximum planned steps | `8` |
-| `MAX_OBSERVATION_CHARS` | Maximum characters in a tool observation | `6000` |
-| `MAX_REPAIR_ATTEMPTS` | Repair attempts after failed verification | `2` |
-| `VERIFICATION_COMMAND` | Optional repository-specific verification command | Unset |
-| `COMMAND_TIMEOUT_SECONDS` | Timeout for verification commands | `60` seconds |
-| `ENABLE_CHECKPOINTS` | Enable checkpoints for protected mutations | `true` |
-| `ROLLBACK_ON_REPAIR_LIMIT` | Roll back unrepaired changes when the repair limit is reached | `true` |
-| `MODEL_CONTEXT_TOKEN_BUDGET` | Estimated token budget per model request, including tool schemas | Configurable; see `config.py` |
-
-Boolean settings accept common values such as `true`/`false`, `1`/`0`, `yes`/`no`, and `on`/`off`.
-
-## Project structure
-
-```text
-ari/
-├── main.py                         # CLI entry point
-├── streamlit_app.py                # Streamlit UI entry point
-├── requirements.txt                # Python dependencies
-├── .env.example                    # Configuration template
-├── .gitignore
-├── README.md
-├── assets/
-│   └── user_avatar.jpg
-├── scripts/
-│   └── build_index.py              # Build a reusable repository index
-└── src/
-    ├── agent/                      # LangGraph workflow, planning, evidence, and guardrails
-    ├── indexing/                   # Index construction, code graph, models, and persistence
-    ├── query/                      # Query runtime and Gemini model setup
-    ├── repository/                 # Repository service, filesystem helpers, and tools
-    ├── retrieval/                  # Lexical retrieval and ranking
-    └── ui/                         # Repository explorer
-```
-
-Runtime data such as imported repositories and saved indexes is generated under `data/` and is not part of the source tree.
+The original ARI offered a Streamlit interface for repository investigation. ARI 2.0 explored plain-text snapshots, BM25Plus retrieval, and Gemini answers with source citations. ARI 3.0 makes local hybrid retrieval and budgeted context export available through a CLI and Python API. [Original ARI source](https://github.com/Jayesh-2006/agentic-repository-intelligence/tree/81dc17ada186ad01965b13516a892c53645d8612)

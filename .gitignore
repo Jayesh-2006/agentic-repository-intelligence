@@ -1,45 +1,69 @@
-# Python cache and compiled files
-__pycache__/
-*.py[cod]
+# Local credentials and environment settings
+.env*
+*.env
+.netrc
+.pypirc
+.npmrc
+.aws/
+.ssh/
+secrets/
+credentials.json
+*service-account*.json
+api.key
+api_key.txt
+api_keys.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Python environments, caches, and build outputs
+.venv/
+venv/
+.uv-cache/
+.uv-python/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
-htmlcov/
+.cache/
+__pycache__/
+*.py[cod]
 *.egg-info/
+/build/
+/dist/
+.coverage
+.coverage.*
 
-# Virtual environments
-myenv/
-.venv/
-venv/
-env/
-
-# Secrets
-.env
-.env.*
-!.env.example
-
-# Generated indexes and runtime data
-data/
-indexes/
-chroma_db/
-
-# Local databases and logs
+# ARI runtime state, downloaded models, and managed repositories
+/data/
+/qdrant/
+/qdrant_storage/
+/index-state/
+/clones/
+/models/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.gguf
+pytorch_model*.bin
+*.mdb
 *.db
 *.sqlite
 *.sqlite3
+
+# Temporary files, local archives, and historical handover material
+/tmp/
+/temp/
+*.tmp
+*.bak
 *.log
-logs/
-tmp/
-
-# IDE and OS files
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Archives
 *.zip
 *.tar
 *.tar.gz
+*.tgz
+*.whl
+/docs/reference/
