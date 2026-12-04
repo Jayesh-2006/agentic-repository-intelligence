@@ -1,138 +1,86 @@
 # ARI 3.0
 
-ARI is a standalone repository retrieval engine with a CLI and Python API. CocoIndex discovers files, splits source and incrementally synchronizes persistent local Qdrant. CodeRankEmbed and BM25 supply the dense and sparse search vectors. Qdrant combines the two rankings using reciprocal rank fusion (RRF). ARI can return ranked chunks or assemble verbatim source into budgeted Markdown and JSON.
+Agentic Repository Intelligence indexes a repository and retrieves relevant source code, documentation, and tests. Use the CLI or Python API to inspect ranked results, export source context within a token budget, or ask Gemini a question with file and line citations.
 
-The `ask` command answers repository questions with Gemini. It starts with optimized retrieval and can fetch additional source before citing the evidence it used.
+## How it works
 
-## Install on Windows
+1. **Index.** Register a local directory or clone a public GitHub repository. CocoIndex discovers eligible files, splits source, and updates an on-disk Qdrant index. Chunks retain verbatim source, file hashes, and source positions.
+2. **Retrieve.** CodeRankEmbed supplies dense vectors and FastEmbed BM25 supplies sparse vectors. Qdrant combines the two result lists with reciprocal rank fusion.
+3. **Pack.** Standard and optimized modes select the same chunks in rank order under a Markdown token budget. Optimized mode merges verified overlapping or adjacent ranges from the same file version while retaining their provenance. It preserves gaps and uses the standard rendering if the merged output exceeds the budget.
+4. **Answer.** The optional Gemini workflow starts with optimized context. It can run another hybrid search, find a literal identifier with ripgrep, or read a specific line range. Answers cite supplied evidence and can report where it was insufficient.
 
-Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/). From the ARI directory, run:
+## Install
+
+Windows PowerShell is the validated setup. Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from the ARI checkout.
 
 ```powershell
 uv python install 3.12
 uv sync --locked
+uv run --locked ari --help
 ```
 
-The lockfile selects the CUDA 12.6 PyTorch wheel on Windows. CodeRankEmbed uses CUDA when PyTorch detects an available GPU and uses the CPU otherwise. The first index downloads approximately 550 MB of model files from Hugging Face. Later indexing and search can use those files offline. BM25, file processing and Qdrant run on the CPU. Qdrant runs in-process and stores data on disk.
+The Windows lock uses the CUDA 12.6 PyTorch build. CodeRankEmbed uses CUDA when available and falls back to CPU. The first index downloads about 550 MB of model files. The first packed search may also download tokenizer data. Qdrant runs in-process, and subsequent indexing and retrieval can run offline with the assets cached.
 
-## Use the CLI
+## Index and search
 
 ```powershell
-uv run --locked ari add D:\projects\my-repository
 uv run --locked ari add https://github.com/pallets/itsdangerous --ref 2.2.0
-uv run --locked ari list
 uv run --locked ari index itsdangerous
 uv run --locked ari search itsdangerous "How does timestamp validation reject expired signatures?" --limit 5
-uv run --locked ari search itsdangerous "TimestampSigner" --limit 5 --format json
-uv run --locked ari refresh itsdangerous
-uv run --locked ari remove itsdangerous
+uv run --locked ari search itsdangerous "TimestampSigner" --mode optimized --budget 2000 --format markdown --output context.md
 ```
 
-Use the repository ID from `ari list` when names collide. `refresh` reconciles the files in the registered working directory, including uncommitted changes. A GitHub registration is a shallow checkout of the default branch or the supplied branch or tag. Refresh uses that checkout as it exists on disk. Use `ari index REPOSITORY --rebuild` when the index format changes or you need to recreate an index. `remove` deletes the repository's index and registry entry, plus the clone for a GitHub registration. A registered original local directory stays in place.
+To use a local repository, pass its directory to `ari add`. Use `ari list` to find the repository name or ID. Run `ari refresh REPOSITORY` after editing the registered checkout. A GitHub registration is a shallow clone, and refresh indexes the working tree as it exists on disk.
 
-## Pack and export context
+Packed output supports Markdown and JSON. JSON includes the rendered context, source ranges, file hashes, ranking provenance, and token counts. The budget applies to the full rendered Markdown, including headings and fences, using `cl100k_base` by default.
+
+ARI stores its registry, managed clones, indexes, and model cache in `data/`. Set `ARI_DATA_DIR` or pass `ari --data-dir PATH` to use another location. For a reusable tokenizer cache, set `TIKTOKEN_CACHE_DIR` before the first packed search.
+
+## Ask a question
+
+Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment or in a private `.env` file at the ARI checkout root. Install [ripgrep](https://github.com/BurntSushi/ripgrep#installation) to enable literal search.
 
 ```powershell
-uv run --locked ari search itsdangerous "TimestampSigner" --mode standard --budget 4000
-uv run --locked ari search itsdangerous "TimestampSigner" --mode optimized --format markdown --output context.md
-uv run --locked ari search itsdangerous "TimestampSigner" --mode optimized --budget 1200 --format json --output context.json
+uv run --locked ari ask itsdangerous "Where is TimestampSigner implemented?" --format json
 ```
 
-Both modes select the same chunks in Qdrant rank order using the exact cost of standard Markdown. Standard renders the selected chunks separately. Optimized then merges overlapping or adjacent ranges from the same indexed file version and keeps the original selection and its ranks. It returns the standard rendering if merged Markdown exceeds the budget. The renderer orders file versions by their best accepted rank, shows ranges in source order, and marks gaps. `search` without `--mode` returns raw results.
-
-Packed output defaults to Markdown on stdout. Use `--output` to write a new UTF-8 file. JSON includes the exact Markdown `context`, segment text and source locations, index identity, rank decisions and statistics. The budget counts the full Markdown string with `cl100k_base`, including formatting. JSON metadata is outside the context budget. A budget of zero or one too small for any candidate yields empty context. `--tokenizer` selects a different available tiktoken encoding.
-
-The first use of a tokenizer can download its vocabulary. For a persistent offline cache, set `TIKTOKEN_CACHE_DIR` before the first packed search and reuse the same path in later sessions. For example, from the project root, set `$env:TIKTOKEN_CACHE_DIR = Join-Path (Get-Location) 'data\tokenizers'`. The Python API uses the same cache setting.
-
-`same_selection_assembly_savings_tokens` is the standard token count minus the final token count for the same selection. `duplicate_source_chars_eliminated` counts repeated characters removed during assembly. Its subset `contained_source_chars_skipped` counts characters in fully covered ranges omitted as separate segments. Their ranks remain part of the merged provenance and their decisions remain `accepted`. `assembly_fallback` records whether optimized mode returned the standard rendering because the merged version exceeded the budget.
-
-## Ask a repository question
-
-The standard install includes the Gemini provider. Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the environment or in the project-root `.env` file. ARI loads that file automatically and preserves variables already set in the process environment. Keep the file private. Git ignores `.env` files. [Google AI Studio key setup](https://ai.google.dev/gemini-api/docs/api-key)
-
-```powershell
-uv run ari list
-uv run ari ask itsdangerous "How does timestamp validation reject expired signatures?"
-uv run ari ask itsdangerous "Where is TimestampSigner implemented?" --budget 2000 --format json
-```
-
-`ask` sends the question, selected source text, repository-relative paths and line labels to the Gemini API. Use it with public source or source you have permission to send to Google. Indexing and `search` run locally after setup.
-
-The default model is `gemini-3.1-flash-lite`. Set `ARI_GEMINI_MODEL`, pass `--model`, or use the Python `model=` argument to choose another Gemini model that supports function calling. `--budget` defaults to 4,000 `cl100k_base` tokens of optimized Markdown. ARI supplies the selected verbatim segments as JSON with evidence IDs, paths and line numbers. Provider input tokens are counted separately from the local packing budget.
-
-Gemini answers directly when the initial evidence is sufficient and can make up to eight follow-up calls to fill gaps. `search_repository` retrieves related source with a 1,000-token response cap. `exact_search` finds case-sensitive literal matches and `read_source` reads inclusive line ranges, including the missing lines of a truncated function. Both use a 2,000-token response cap. Install ripgrep to enable literal search. Follow-up source is checked against the indexed file hash. After editing a worktree, run `ari refresh REPOSITORY` to ask about the new version. [Install ripgrep](https://github.com/BurntSushi/ripgrep#installation)
-
-An answer can use up to ten model responses. If investigation hits a limit before producing a valid answer, ARI reserves one request with repository tools disabled and asks Gemini to answer from the collected evidence. The 90-second generation deadline sets aside up to 30 seconds for synthesis, and each Gemini request has a 30-second timeout. ARI also sets aside output tokens within the 4,096-token cumulative output limit. An active local embedding operation can delay shutdown. If initial retrieval selects no source, ARI returns `insufficient_evidence` locally.
-
-Markdown answers include claims, cited paths and line ranges, evidence gaps, and why investigation stopped. JSON also includes the exact source slices, offsets, file hashes, index identity, packing statistics, follow-up timings and provider token usage. Stop reasons distinguish `tool_limit`, `token_limit`, `timeout`, and `provider_error`. Citation validation checks that every ID was supplied to the model. Terminal provider failures are reported on stderr with a nonzero exit code.
-
-```python
-from ari import Ari
-
-result = Ari().ask("itsdangerous", "Where is TimestampSigner implemented?", token_budget=2000)
-print(result.to_markdown(), end="")
-```
-
-The Python API uses the same environment and `.env` settings. Run your script with `uv run python your_script.py`.
-
-## Configuration
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `ARI_DATA_DIR` | Project-root `data/` | Registry, managed clones, CocoIndex state, Qdrant and model downloads. For a local checkout, the default is resolved from the ARI source location. `ari --data-dir PATH` takes precedence over `ARI_DATA_DIR`. |
-| `ARI_INPUT_TOKEN_LIMIT` | Unset | Optional positive cumulative Gemini input-token limit for production. ARI estimates when to stop investigation and reserves room for synthesis. Gemini's reported counts are checked after each response. |
-| `ARI_EMBED_BATCH_SIZE` | `16` | Maximum inputs per CodeRankEmbed batch. Set a smaller positive value for less VRAM use. ARI halves the effective batch and retries after a CUDA out-of-memory error. |
-| `search --limit` | `50` | Maximum fused candidates returned. |
-| `search --prefetch` | `50` | Candidate limit for each retrieval leg. |
-| `search --budget` | `4000` | Maximum rendered context tokens for standard and optimized modes. |
-
-Use a dedicated data directory and run one ARI operation at a time per directory. Once the model assets are cached, `HF_HUB_OFFLINE=1` makes subsequent use explicitly offline. To select the CPU for a session, set `$env:CUDA_VISIBLE_DEVICES = '-1'` before starting ARI.
+The default model is `gemini-3.1-flash-lite`. Use `--model` or `ARI_GEMINI_MODEL` to override it. The default initial context budget is 4,000 tokens. Follow-up tools and model requests have separate budgets and time limits. ARI sends the question, selected source, relative paths, and line ranges to Gemini. Use source you have permission to send to that provider. Local search and context export work without a Gemini key.
 
 ## Python API
 
 ```python
-from dataclasses import asdict
-
-from ari import Ari, pack_context
+from ari import Ari
 
 ari = Ari()
-repository = ari.add(r"D:\projects\my-repository")
-ari.index(repository.id)
-query = "How are tasks scheduled?"
-result = ari.retrieve(repository.id, query, mode="optimized", token_budget=1200)
+repo = ari.add(r"C:\path\to\your-repo")
+ari.index(repo.id)
+
+query = "Where are requests validated?"
+result = ari.retrieve(repo.id, query, mode="optimized", token_budget=2000)
 print(result.context, end="")
-metadata = asdict(result)
-
-# Compare both modes on one retrieved pool.
-pool = ari.search(repository.id, query)
-standard = pack_context(pool, mode="standard", token_budget=1200)
-optimized = pack_context(pool, mode="optimized", token_budget=1200)
-
-ari.refresh(repository.id)
 ```
 
-Reuse the `Ari` instance to keep the loaded model in memory. Each result includes verbatim text, a repository ID, a relative path, a SHA-256 hash of the file bytes, and a ranking score. Offsets use half-open Unicode character positions in the decoded file, including any UTF-8 BOM. Line numbers are 1-based and inclusive. A higher RRF score indicates a higher fused ranking.
+Use `ari.search(repo.id, query)` for raw ranked chunks or `ari.ask(repo.id, query)` for a Gemini answer with citations.
 
-File selection covers common source, documentation, configuration and test formats, including `go.mod`, `go.work`, `meson.build`, `meson.options`, `requirements.in` and `.mk` files. Refresh picks up these paths in an existing compatible index. Discovery honors ignore rules, excludes links and reparse points, and skips non-UTF-8, binary and oversized files. The limit is 512 KiB per file. Known credential filenames and generated directories are filtered by path. Keep the worktree stable during refresh and use ignore rules for sensitive files with ordinary names.
+## Evaluation
 
-## Evaluation and limits
+The [retrieval evaluation](docs/EVALUATION.md) used 24 queries across pinned versions of BuildFlow, humanize, and Chi. The post-correction run used the same cases, including 21 with judged source requirements and three unsupported premises. Reproducing the BuildFlow cases requires a checkout at the recorded revision.
 
-The CUDA evaluation used 24 queries across pinned BuildFlow, humanize and Chi checkouts. In the post-correction regression, candidate-pool recall reached 94.4% across the 21 positive queries. Optimized packing preserved standard's selected source in every pair and saved about 1% of rendered tokens at the tested budgets. The comparison uses the same cases that informed the corrections. [Evaluation report and reproduction commands](docs/EVALUATION.md)
+| Metric | Result |
+| --- | ---: |
+| Judged evidence recall in the top 10 | 72.2% |
+| Judged evidence recall in the candidate pool | 94.4% |
+| Judged evidence delivered at 2,000 tokens | 74.6% |
+| Judged evidence delivered at 4,000 tokens | 77.0% |
 
-Hybrid search can miss parts of a cross-file dependency and can return ranked chunks for unsupported premises. RRF scores indicate rank. The greedy packer works with whole chunks, and optimized mode leaves space recovered during assembly unused. Validation covers modest local repositories on Windows.
+Optimized packing preserved the exact source coverage of standard packing in all 48 query-and-budget comparisons. On the positive queries, it used 0.92% fewer rendered tokens at 2,000 tokens and 1.11% fewer at 4,000 tokens. The [implementation status](docs/STATUS.md#part-2) records Gemini smoke tests and their outcomes separately.
 
-## Tests
+### Limitations
 
-```powershell
-uv run --locked pytest -q
-```
+- The evaluation used modest repositories on one Windows CUDA machine. Some cross-file requirements remained outside the candidate pool.
+- Unsupported premises can still return ranked chunks. Fusion scores express rank, and additional source may be needed to answer a question.
+- Citation validation checks that the cited evidence was supplied to the model. The model can still overstate what that evidence establishes, as observed in a live smoke test.
 
-The live fixture uses the same model assets and persistent Qdrant mode as normal indexing, with disposable index state. To enable it after the first index, point it at the model cache from your ARI data directory:
+## Previous versions
 
-```powershell
-$env:ARI_TEST_MODEL_CACHE = Join-Path (Get-Location) 'data\models'
-$env:HF_HUB_OFFLINE = '1'
-uv run --locked pytest -q
-```
-
-In a separate shell, set `$env:PYTHON_DOTENV_DISABLED = '1'` and clear any `GEMINI_API_KEY` or `GOOGLE_API_KEY` variables before running the offline generation tests with `uv run --locked pytest -q tests/test_grounded_generation.py tests/test_agentic_investigation.py`. Keep pytest's temporary fixtures outside the checkout so the project's Git ignore rules leave them visible to the tests. Generation validation and historical experiments are recorded in [Implementation status](docs/STATUS.md#part-2).
+The original ARI offered a Streamlit interface for repository investigation. ARI 2.0 explored plain-text snapshots, BM25Plus retrieval, and Gemini answers with source citations. ARI 3.0 makes local hybrid retrieval and budgeted context export available through a CLI and Python API. [Original ARI source](https://github.com/Jayesh-2006/agentic-repository-intelligence/tree/81dc17ada186ad01965b13516a892c53645d8612)
