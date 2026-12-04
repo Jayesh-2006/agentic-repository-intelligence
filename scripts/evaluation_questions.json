@@ -1,0 +1,14 @@
+[
+  {"id":"vqa-purpose","repo":"vqa","question":"What is the main purpose of this repository?","checks":["Explain visual question answering and model inputs/outputs","Identify implemented capabilities without unsupported accuracy claims"]},
+  {"id":"vqa-architecture","repo":"vqa","question":"Explain the model architecture and end-to-end data flow in detail.","checks":["Explain image and text encoders","Explain cross-attention, fusion, pooling and classification","Trace tensor flow from inputs to answer logits"]},
+  {"id":"vqa-code","repo":"vqa","after":"vqa-architecture","question":"Explain the forward path in detail, using the actual code.","checks":["Follow the latest code request","Explain operations and shapes with exact source quotes"]},
+  {"id":"vqa-usage","repo":"vqa","question":"Explain how to use this repository in detail.","checks":["Show installation and launch commands","Establish assets, checkpoint, configuration, inputs and outputs","Check documented commands against source"]},
+  {"id":"bpt-purpose","repo":"bptree","question":"What does this repository implement and how would I use it?","checks":["Explain in-memory B+ tree and supported operations","Identify public API and a source-supported usage flow"]},
+  {"id":"bpt-insert","repo":"bptree","question":"Walk through insertion and explain how leaf splits propagate to the parent.","checks":["Trace search, insert, split and parent update","Handle root creation and source-supported edge cases"]},
+  {"id":"bpt-delete","repo":"bptree","question":"Explain how deletion maintains the tree invariants.","checks":["Explain borrow/merge behavior and root changes where implemented","Distinguish implementation facts from assumptions"]},
+  {"id":"bpt-usage","repo":"bptree","question":"Give a detailed guide to build and use the library.","checks":["Show actual build commands and entry points","Explain comparator, key/value ownership, inputs and outputs where supported"]},
+  {"id":"xml-purpose","repo":"tinyxml2","question":"What is TinyXML-2 and what are its main capabilities?","checks":["Describe parsing and DOM operations","State supported features and limitations from source"]},
+  {"id":"xml-insert","repo":"tinyxml2","question":"Explain what InsertEndChild does, including ownership and sibling pointer updates.","checks":["Inspect InsertEndChild and relevant helpers","Explain ownership checks and pointer changes"]},
+  {"id":"xml-empty","repo":"tinyxml2","question":"What happens when XMLDocument::Parse receives an empty string?","checks":["Select the applicable implementation","Trace the empty input branch and error result"]},
+  {"id":"xml-usage","repo":"tinyxml2","question":"Explain how to build TinyXML-2 and use it to read an XML file.","checks":["Show source-supported build and usage commands","Explain loading, error handling, element access, inputs and outputs"]}
+]

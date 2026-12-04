@@ -1,0 +1,6 @@
+rank-bm25==0.2.2
+google-genai==2.33.0
+langgraph==1.2.22
+pydantic==2.14.3
+python-dotenv==1.2.4
+streamlit==1.65.0

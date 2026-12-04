@@ -1,0 +1,12 @@
+.venv/
+.ari/
+.env
+/.streamlit/secrets.toml
+/data/indices/
+/data/repos/
+/data/tools/
+/data/analysis/
+/data/evaluations/baseline_source/
+/data/evaluations/runs/
+__pycache__/
+*.py[cod]
